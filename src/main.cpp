@@ -78,7 +78,9 @@ void add_manual_functions(N64Recomp::Context& context, const std::vector<N64Reco
 // such a function, so one both hooked and replaced is a duplicate symbol, and the link fails naming it. A function only
 // hooked or only replaced defines it once and links. The symbol's name is pasted from the function's name after the
 // preprocessor expands it, so a recomp that links several payloads into one program, each with its functions renamed by
-// a macro (`#define func_80001000 us_func_80001000`), gets one symbol per payload, as it gets one function.
+// a macro (`#define func_80001000 us_func_80001000`), gets one symbol per payload, as it gets one function. The link
+// needs the game's run, so the ROM: a patches' config naming the game's configs (hook_configs, config.cpp) fails the
+// patches' run itself, which needs none.
 static void write_hook_check(std::ostream& output_file, const N64Recomp::Context& context, const N64Recomp::Function& func) {
     const std::string& section_name = context.sections[func.section_index].name;
     bool in_patch_section = section_name == N64Recomp::PatchSectionName || section_name == N64Recomp::ForcedPatchSectionName;
@@ -746,6 +748,7 @@ int main(int argc, char** argv) {
     std::vector<size_t> export_function_indices{};
 
     bool failed_strict_mode = false;
+    bool failed_hook_check = false;
 
     //#pragma omp parallel for
     for (size_t i = 0; i < context.functions.size(); i++) {
@@ -776,6 +779,15 @@ int main(int argc, char** argv) {
                     continue;
                 }
             }
+            // A patch replacing a function one of the hook_configs hooks (config.cpp): the hook would never be reached.
+            if (func_section.name == N64Recomp::PatchSectionName || func_section.name == N64Recomp::ForcedPatchSectionName) {
+                auto hooked_find = config.hooked_reference_funcs.find(func.name);
+                if (hooked_find != config.hooked_reference_funcs.end() && context.reference_symbol_exists(func.name)) {
+                    fmt::print(stderr, "Function {} is a patch, but {} hooks it ([[patches.hook]]), so the hook would never be reached: move the hook's code into the patch, or hook another function\n",
+                        func.name, hooked_find->second.filename().string());
+                    failed_hook_check = true;
+                }
+            }
             // Check if this is an export and add it to the list if exports are enabled.
             if (config.allow_exports && func_section.name == N64Recomp::ExportSectionName) {
                 export_function_indices.push_back(i);
@@ -804,13 +816,13 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (failed_strict_mode) {
+    if (failed_strict_mode || failed_hook_check) {
         if (config.single_file_output || config.functions_per_output_file > 1) {
             current_output_file.close();
             std::error_code ec;
             std::filesystem::remove(config.output_func_path / config.elf_path.stem().replace_extension(".c"), ec);
         }
-        exit_failure("Strict mode validation failed!\n");
+        exit_failure(failed_strict_mode ? "Strict mode validation failed!\n" : "A patch replaces a function the game's config hooks!\n");
     }
 
     for (size_t section_index = 0; section_index < context.sections.size(); section_index++) {

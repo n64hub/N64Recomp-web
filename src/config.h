@@ -51,6 +51,9 @@ namespace N64Recomp {
         std::filesystem::path symbols_file_path;
         std::filesystem::path func_reference_syms_file_path;
         std::vector<std::filesystem::path> data_reference_syms_file_paths;
+        // Each function a [[patches.hook]] in one of the hook_configs hooks, and the config that hooks it: a patch
+        // replacing one fails the run (main.cpp).
+        std::unordered_map<std::string, std::filesystem::path> hooked_reference_funcs;
         std::filesystem::path rom_file_path;
         std::filesystem::path output_func_path;
         std::filesystem::path relocatable_sections_path;

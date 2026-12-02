@@ -498,6 +498,37 @@ N64Recomp::Config::Config(const char* path) {
             data_reference_syms_file_paths = get_data_syms_paths(array, basedir);
         }
 
+        // The game's configs, whose function hooks a patch mustn't replace (optional). A RECOMP_PATCH replaces its
+        // function whole, so a [[patches.hook]] the game's config puts in that function is never reached. The hooks
+        // come from the game's run, which needs the ROM, and the patches from this one, which doesn't: naming the
+        // game's configs here makes this run fail on such a patch, where CI builds the patches without the ROM. Only
+        // their [[patches.hook]] entries are read. Without it, the two runs' recomp_hooked_function_replaced_by_a_patch_
+        // symbols (main.cpp) still fail the recomp's link.
+        toml::node_view hook_configs_data = input_data["hook_configs"];
+        if (hook_configs_data.is_array()) {
+            if (func_reference_syms_file_path.empty()) {
+                throw toml::parse_error("Hook configs can only be used if a function reference symbol file is also in use", hook_configs_data.node()->source());
+            }
+            hook_configs_data.as_array()->for_each([this, &basedir](auto&& el) {
+                if constexpr (toml::is_string<decltype(el)>) {
+                    std::filesystem::path hook_config_path = concat_if_not_empty(basedir, el.template value_exact<std::string>().value());
+                    toml::table hook_config_data = toml::parse_file(hook_config_path.string());
+                    toml::node_view hook_patches_data = hook_config_data["patches"];
+                    if (hook_patches_data.is_table()) {
+                        for (const N64Recomp::FunctionTextHook& hook : get_function_hooks(hook_patches_data.as_table())) {
+                            hooked_reference_funcs.emplace(hook.func_name, hook_config_path);
+                        }
+                    }
+                }
+                else {
+                    throw toml::parse_error("Invalid type for hook config entry", el.source());
+                }
+            });
+        }
+        else if (hook_configs_data) {
+            throw toml::parse_error("hook_configs must be an array of paths", hook_configs_data.node()->source());
+        }
+
         // Control whether the recompiler emits exported symbol data.
         std::optional<bool> allow_exports_opt = input_data["allow_exports"].value<bool>();
         if (allow_exports_opt.has_value()) {
