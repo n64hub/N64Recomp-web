@@ -111,6 +111,30 @@ bool compare_files(const std::filesystem::path& file1_path, const std::filesyste
     return std::equal(begin1, std::istreambuf_iterator<char>(), begin2); //Second argument is end-of-range iterator
 }
 
+// A function the config hooks ([[patches.hook]]) that a patch also replaces (.recomp_patch, RECOMP_PATCH) runs the
+// patch, which holds no hook, so the hook is never reached. The hooks and the patches come from separate runs, the
+// game's config and the patches', which only meet where the recomp links them: each run defines the same symbol beside
+// such a function, so one both hooked and replaced is a duplicate symbol, and the link fails naming it. A function only
+// hooked or only replaced defines it once and links. The symbol's name is pasted from the function's name after the
+// preprocessor expands it, so a recomp that links several payloads into one program, each with its functions renamed by
+// a macro (`#define func_80001000 us_func_80001000`), gets one symbol per payload, as it gets one function.
+static void write_hook_check(std::ostream& output_file, const N64Recomp::Context& context, const N64Recomp::Function& func) {
+    const std::string& section_name = context.sections[func.section_index].name;
+    bool in_patch_section = section_name == N64Recomp::PatchSectionName || section_name == N64Recomp::ForcedPatchSectionName;
+    bool replaces_a_function = in_patch_section && context.reference_symbol_exists(func.name);
+    if (replaces_a_function || !func.function_hooks.empty()) {
+        fmt::print(output_file,
+            "// Defined beside a function the config hooks and beside a patch replacing one: a link error naming it means\n"
+            "// a patch replaces a function the config hooks, so the hook is never reached.\n"
+            "#ifndef RECOMP_HOOK_CHECK\n"
+            "#define RECOMP_HOOK_CHECK_(f) char recomp_hooked_function_replaced_by_a_patch_##f = 0;\n"
+            "#define RECOMP_HOOK_CHECK(f) RECOMP_HOOK_CHECK_(f)\n"
+            "#endif\n"
+            "RECOMP_HOOK_CHECK({})\n",
+            func.name);
+    }
+}
+
 bool recompile_single_function(const N64Recomp::Context& context, size_t func_index, const std::string& recomp_include, const std::filesystem::path& output_path, std::span<std::vector<uint32_t>> static_funcs_out) {
     // Open the temporary output file
     std::filesystem::path temp_path = output_path;
@@ -131,6 +155,7 @@ bool recompile_single_function(const N64Recomp::Context& context, size_t func_in
     if (!N64Recomp::recompile_function(context, func_index, output_file, static_funcs_out, false)) {
         return false;
     }
+    write_hook_check(output_file, context, context.functions[func_index]);
     
     output_file.close();
 
@@ -759,6 +784,7 @@ int main(int argc, char** argv) {
             // Recompile the function.
             if (config.single_file_output || config.functions_per_output_file > 1) {
                 result = N64Recomp::recompile_function(context, i, current_output_file, static_funcs_by_section, false);
+                write_hook_check(current_output_file, context, func);
                 if (!config.single_file_output) {
                     cur_file_function_count++;
                     if (cur_file_function_count >= config.functions_per_output_file) {
