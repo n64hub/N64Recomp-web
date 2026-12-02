@@ -604,9 +604,12 @@ ELFIO::section* read_sections(N64Recomp::Context& context, ELFIO::section*& mdeb
 
                         *reinterpret_cast<uint32_t*>(context.rom.data() + reloc_rom_addr) = byteswap(reloc_rom_word | imm);
                         // Remove the reloc by setting it to a type of NONE.
+                        // Its target_section is a reference section's index, which with reference_symbol cleared would read as
+                        // one of this ELF's sections (recompilation looks that section up), so make it absolute.
                         reloc.type = N64Recomp::RelocType::R_MIPS_NONE;
                         reloc.reference_symbol = false;
                         reloc.symbol_index = (uint32_t)-1;
+                        reloc.target_section = N64Recomp::SectionAbsolute;
                     }
                 }
             }
